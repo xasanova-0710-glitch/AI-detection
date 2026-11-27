@@ -7,10 +7,6 @@ import numpy as np
 from datasets import load_dataset
 from razdel import sentenize
 
-from email import policy
-from email.parser import BytesParser
-from html.parser import HTMLParser
-
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -22,26 +18,34 @@ from sklearn.metrics import (
     classification_report,
     confusion_matrix,
 )
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import FeatureUnion, Pipeline
 
 
 # =========================
 # НАСТРОЙКИ
 # =========================
 
-DATASET_NAME = "iitolstykh/LLMTrace_classification"
+LLMTRACE_DATASET = "iitolstykh/LLMTrace_classification"
+COAT_DATASET = "RussianNLP/coat"
 
-EMAILS_FOLDER = "emails"
+# Лимиты документов (чтобы обучение не занимало слишком много памяти и времени)
+LLMTRACE_TRAIN_DOCS = 80_000
+LLMTRACE_TEST_DOCS = 15_000
 
-MAX_TRAIN_DOCUMENTS = 100_000
-MAX_TEST_DOCUMENTS = 20_000
+COAT_TRAIN_DOCS = 80_000
+COAT_TEST_DOCS = 15_000
 
-MAX_FEATURES = 200_000
-NGRAM_RANGE = (1, 2)
+# Ограничение на итоговое число предложений (0 = без лимита)
+MAX_TRAIN_SENTENCES = 350_000
+MAX_TEST_SENTENCES = 80_000
+
+MAX_WORD_FEATURES = 200_000
+MAX_CHAR_FEATURES = 120_000
+WORD_NGRAM_RANGE = (1, 2)
+CHAR_NGRAM_RANGE = (3, 5)
 
 RANDOM_SEED = 42
 MODEL_PATH = "logreg_sentence_detector.joblib"
-
 THRESHOLD = 0.5
 
 random.seed(RANDOM_SEED)
@@ -49,156 +53,63 @@ np.random.seed(RANDOM_SEED)
 
 
 # =========================
-# HTML -> TEXT
-# =========================
-
-class HTMLTextExtractor(HTMLParser):
-
-    def __init__(self):
-        super().__init__()
-        self.text_parts = []
-        self.skip_content = False
-
-    def handle_starttag(self, tag, attrs):
-        if tag.lower() in ("script", "style"):
-            self.skip_content = True
-
-    def handle_endtag(self, tag):
-        if tag.lower() in ("script", "style"):
-            self.skip_content = False
-
-    def handle_data(self, data):
-        if not self.skip_content:
-            self.text_parts.append(data)
-
-    def get_text(self):
-        return " ".join(self.text_parts)
-
-
-def html_to_text(html):
-    parser = HTMLTextExtractor()
-    parser.feed(html)
-    return parser.get_text()
-
-
-# =========================
-# ЧТЕНИЕ EMAIL
-# =========================
-
-def extract_email_text(file_path):
-    """
-    Извлекает только тело письма.
-    Сначала ищет text/plain, затем использует HTML.
-    """
-
-    with open(file_path, "rb") as file:
-        message = BytesParser(policy=policy.default).parse(file)
-
-    plain_parts = []
-    html_parts = []
-
-    for part in message.walk():
-
-        # Пропускаем вложения
-        if part.get_content_disposition() == "attachment":
-            continue
-
-        content_type = part.get_content_type()
-
-        if content_type == "text/plain":
-            try:
-                plain_parts.append(part.get_content())
-            except Exception:
-                pass
-
-        elif content_type == "text/html":
-            try:
-                html_parts.append(part.get_content())
-            except Exception:
-                pass
-
-    # Предпочитаем обычный текст
-    if plain_parts:
-        body = "\n".join(plain_parts)
-
-    elif html_parts:
-        body = "\n".join(
-            html_to_text(part) for part in html_parts
-        )
-
-    else:
-        body = ""
-
-    return body.strip()
-
-
-def load_generated_emails(folder):
-    """
-    Загружает все файлы из папки emails.
-    Все письма получают метку AI = 1.
-    """
-
-    if not os.path.isdir(folder):
-        raise FileNotFoundError(
-            f"Папка с письмами не найдена: {folder}"
-        )
-
-    emails = []
-
-    files = [
-        os.path.join(folder, name)
-        for name in os.listdir(folder)
-        if os.path.isfile(os.path.join(folder, name))
-    ]
-
-    print(f"\nНайдено файлов в {folder}: {len(files)}")
-
-    for file_path in files:
-
-        try:
-            text = extract_email_text(file_path)
-
-            if text and len(text.strip()) >= 10:
-                emails.append(text)
-                print(f"[OK] {os.path.basename(file_path)}")
-
-            else:
-                print(f"[SKIP] Пустое письмо: {file_path}")
-
-        except Exception as error:
-            print(f"[ERROR] {file_path}: {error}")
-
-    print(f"\nУспешно загружено писем: {len(emails)}")
-
-    return emails
-
-
-# =========================
 # ПОДГОТОВКА ДАННЫХ
 # =========================
 
 def normalize_label(value):
-    """Метки human=0 и ai=1."""
+    """Приводит метки к бинарному виду: human -> 0, ai/machine -> 1."""
+    if isinstance(value, (int, np.integer, float, np.floating)):
+        return 1 if int(value) != 0 else 0
 
-    value = str(value).strip().lower()
-
-    if value in ("human", "0"):
+    norm = str(value).strip().lower()
+    if norm in ("human", "0", "false", "no"):
         return 0
-
-    if value in ("ai", "1"):
+    if norm in ("ai", "machine", "generated", "llm", "1", "true", "yes"):
         return 1
 
-    raise ValueError(f"Неизвестная метка: {value}")
+    raise ValueError(f"Неизвестная метка класса: {value!r}")
+
+
+def detect_text_and_label_columns(split_ds):
+    """Автоматически определяет колонки текста и метки в датасете."""
+    cols = split_ds.column_names
+
+    text_candidates = ("text", "content", "body", "sentence", "document")
+    label_candidates = ("label", "labels", "is_ai", "class", "target", "category")
+
+    text_col = next((c for c in text_candidates if c in cols), None)
+    label_col = next((c for c in label_candidates if c in cols), None)
+
+    if text_col is None or label_col is None:
+        raise ValueError(
+            f"Не удалось определить колонки текста/метки. Доступные колонки: {cols}"
+        )
+
+    return text_col, label_col
+
+
+def filter_supported_languages(split_ds, allowed_langs=("ru", "rus", "russian", "en", "eng", "english")):
+    """Оставляет записи на поддерживаемых языках (русский и английский), если есть колонка языка."""
+    for lang_col in ("lang", "language"):
+        if lang_col in split_ds.column_names:
+            try:
+                filtered = split_ds.filter(
+                    lambda x: str(x.get(lang_col, "")).strip().lower() in allowed_langs
+                )
+                if len(filtered) > 0:
+                    print(f"  Оставлены языки RU + EN по колонке '{lang_col}': {len(filtered):,} строк.")
+                    return filtered
+            except Exception as err:
+                print(f"  [WARN] Не удалось отфильтровать по '{lang_col}': {err}")
+    return split_ds
 
 
 def split_into_sentences(text):
-    """Разбивает текст на предложения."""
-
+    """Разбивает текст на предложения и отсекает слишком короткие фрагменты."""
     if not isinstance(text, str):
         return []
 
     text = text.strip()
-
     if not text:
         return []
 
@@ -208,59 +119,89 @@ def split_into_sentences(text):
         if item.text.strip()
     ]
 
-    return [
-        sentence
-        for sentence in sentences
-        if len(sentence) >= 10
-    ]
+    return [s for s in sentences if len(s) >= 10]
 
 
-def documents_to_sentences(
-    dataset,
-    text_col,
-    label_col,
-    limit=None
-):
-    """
-    Разбивает документы на предложения.
-    Каждое предложение наследует метку документа.
-    """
+def dataset_to_sentences(split_ds, max_docs=None, dataset_label=""):
+    """Преобразует сплит датасета в пары (предложение, метка 0/1)."""
+    if split_ds is None or len(split_ds) == 0:
+        return [], np.asarray([], dtype=np.int32)
 
-    if limit is not None:
-        dataset = dataset.select(
-            range(min(limit, len(dataset)))
-        )
+    split_ds = filter_supported_languages(split_ds)
+
+    if max_docs is not None and len(split_ds) > max_docs:
+        indices = np.random.choice(len(split_ds), size=max_docs, replace=False)
+        split_ds = split_ds.select(sorted(indices.tolist()))
+
+    text_col, label_col = detect_text_and_label_columns(split_ds)
 
     texts = []
     labels = []
+    skipped = 0
 
-    for row in dataset:
+    for row in split_ds:
+        try:
+            label = normalize_label(row[label_col])
+        except ValueError:
+            skipped += 1
+            continue
 
         text = row[text_col]
-        label = normalize_label(row[label_col])
-
         for sentence in split_into_sentences(text):
             texts.append(sentence)
             labels.append(label)
 
+    if skipped:
+        print(f"  [{dataset_label}] Пропущено строк с неизвестной меткой: {skipped}")
+
+    print(f"  [{dataset_label}] Получено предложений: {len(texts):,}")
     return texts, np.asarray(labels, dtype=np.int32)
 
 
-def emails_to_sentences(emails):
+def load_coat_splits(coat_dataset_name):
     """
-    Разбивает дополнительные AI-письма на предложения.
-    Всем предложениям присваивается метка 1.
+    Загружает RussianNLP/coat и возвращает (train_split, test_split).
+    Учитывает возможные названия сплитов или конфигураций.
     """
+    print(f"\nЗагружаем датасет {coat_dataset_name}...")
+    try:
+        ds = load_dataset(coat_dataset_name)
+    except ValueError:
+        # Если у датасета есть именованные конфигурации, пробуем стандартные/первую доступную
+        from datasets import get_dataset_config_names
+        configs = get_dataset_config_names(coat_dataset_name)
+        print("  Доступные конфигурации CoAT:", configs)
+        preferred = next(
+            (c for c in configs if "detection" in c.lower() or "binary" in c.lower()),
+            configs[0]
+        )
+        print(f"  Используем конфигурацию: {preferred}")
+        ds = load_dataset(coat_dataset_name, preferred)
 
-    texts = []
+    print("  Сплиты CoAT:", list(ds.keys()))
 
-    for email_text in emails:
-        sentences = split_into_sentences(email_text)
-        texts.extend(sentences)
+    train_split = ds.get("train")
+    test_split = ds.get("test") or ds.get("validation") or ds.get("val")
 
-    labels = np.ones(len(texts), dtype=np.int32)
+    if train_split is not None and test_split is None:
+        split_ratio = ds["train"].train_test_split(test_size=0.15, seed=RANDOM_SEED)
+        train_split = split_ratio["train"]
+        test_split = split_ratio["test"]
 
-    return texts, labels
+    return train_split, test_split
+
+
+def cap_sentences(texts, labels, max_sentences, seed=RANDOM_SEED):
+    """При необходимости ограничивает размер выборки со стратификацией/перемешиванием."""
+    if not max_sentences or len(texts) <= max_sentences:
+        return texts, labels
+
+    rng = np.random.default_rng(seed)
+    idx = rng.choice(len(texts), size=max_sentences, replace=False)
+    idx = np.sort(idx)
+    capped_texts = [texts[i] for i in idx]
+    capped_labels = labels[idx]
+    return capped_texts, capped_labels
 
 
 # =========================
@@ -268,133 +209,121 @@ def emails_to_sentences(emails):
 # =========================
 
 def main():
+    X_train_all, y_train_parts = [], []
+    X_test_all, y_test_parts = [], []
 
-    print("Загружаем исходный датасет...")
+    # 1. LLMTrace_classification
+    print(f"Загружаем датасет {LLMTRACE_DATASET}...")
+    llmtrace_ds = load_dataset(LLMTRACE_DATASET)
+    print("  Сплиты LLMTrace:", list(llmtrace_ds.keys()))
 
-    dataset = load_dataset(DATASET_NAME)
-
-    print("Доступные splits:", list(dataset.keys()))
-    print("Столбцы:", dataset["train"].column_names)
-
-    text_col = "text"
-    label_col = "label"
-
-    # Проверяем наличие нужных столбцов
-    if text_col not in dataset["train"].column_names:
-        raise ValueError(
-            f"Не найден столбец {text_col}"
+    if "train" in llmtrace_ds:
+        t_texts, t_labels = dataset_to_sentences(
+            llmtrace_ds["train"],
+            max_docs=LLMTRACE_TRAIN_DOCS,
+            dataset_label="LLMTrace train",
         )
+        X_train_all.extend(t_texts)
+        y_train_parts.append(t_labels)
 
-    if label_col not in dataset["train"].column_names:
-        raise ValueError(
-            f"Не найден столбец {label_col}"
+    llmtrace_test_split = (
+        llmtrace_ds.get("test")
+        or llmtrace_ds.get("validation")
+        or llmtrace_ds.get("val")
+    )
+    if llmtrace_test_split is not None:
+        te_texts, te_labels = dataset_to_sentences(
+            llmtrace_test_split,
+            max_docs=LLMTRACE_TEST_DOCS,
+            dataset_label="LLMTrace test",
         )
+        X_test_all.extend(te_texts)
+        y_test_parts.append(te_labels)
 
-    # =========================
-    # ИСХОДНЫЕ ДАННЫЕ
-    # =========================
+    # 2. RussianNLP/coat
+    coat_train, coat_test = load_coat_splits(COAT_DATASET)
 
-    print("\nПодготавливаем исходную обучающую выборку...")
-
-    X_train, y_train = documents_to_sentences(
-        dataset["train"],
-        text_col,
-        label_col,
-        MAX_TRAIN_DOCUMENTS,
-    )
-
-    # =========================
-    # ДОПОЛНИТЕЛЬНЫЕ ПИСЬМА
-    # =========================
-
-    print("\nЗагружаем дополнительные AI-письма...")
-
-    generated_emails = load_generated_emails(
-        EMAILS_FOLDER
-    )
-
-    X_extra, y_extra = emails_to_sentences(
-        generated_emails
-    )
-
-    print(
-        f"Дополнительных AI-предложений: {len(X_extra):,}"
-    )
-
-    # Добавляем дополнительные письма в train
-    X_train.extend(X_extra)
-
-    y_train = np.concatenate([
-        y_train,
-        y_extra
-    ])
-
-    # Перемешиваем обучающую выборку
-    combined = list(zip(X_train, y_train))
-
-    random.shuffle(combined)
-
-    X_train = [item[0] for item in combined]
-    y_train = np.asarray(
-        [item[1] for item in combined],
-        dtype=np.int32
-    )
-
-    # =========================
-    # TEST DATA
-    # =========================
-
-    print("\nПодготавливаем тестовую выборку...")
-
-    X_test, y_test = documents_to_sentences(
-        dataset["test"],
-        text_col,
-        label_col,
-        MAX_TEST_DOCUMENTS,
-    )
-
-    if len(X_train) == 0 or len(X_test) == 0:
-        raise ValueError(
-            "После подготовки данных не осталось предложений."
+    if coat_train is not None:
+        ct_texts, ct_labels = dataset_to_sentences(
+            coat_train,
+            max_docs=COAT_TRAIN_DOCS,
+            dataset_label="CoAT train",
         )
+        X_train_all.extend(ct_texts)
+        y_train_parts.append(ct_labels)
 
-    print("\nРазмеры выборок:")
+    if coat_test is not None:
+        cte_texts, cte_labels = dataset_to_sentences(
+            coat_test,
+            max_docs=COAT_TEST_DOCS,
+            dataset_label="CoAT test",
+        )
+        X_test_all.extend(cte_texts)
+        y_test_parts.append(cte_labels)
+
+    y_train = np.concatenate(y_train_parts) if y_train_parts else np.asarray([], dtype=np.int32)
+    y_test = np.concatenate(y_test_parts) if y_test_parts else np.asarray([], dtype=np.int32)
+
+    if len(X_train_all) == 0 or len(X_test_all) == 0:
+        raise ValueError("После подготовки данных обучающая или тестовая выборка пуста.")
+
+    # Ограничение объёма и перемешивание
+    X_train_all, y_train = cap_sentences(X_train_all, y_train, MAX_TRAIN_SENTENCES, RANDOM_SEED)
+    X_test_all, y_test = cap_sentences(X_test_all, y_test, MAX_TEST_SENTENCES, RANDOM_SEED + 1)
+
+    train_perm = np.random.permutation(len(X_train_all))
+    X_train = [X_train_all[i] for i in train_perm]
+    y_train = y_train[train_perm]
+
+    test_perm = np.random.permutation(len(X_test_all))
+    X_test = [X_test_all[i] for i in test_perm]
+    y_test = y_test[test_perm]
+
+    print("\nИтоговые размеры выборок:")
     print(f"Train: {len(X_train):,}")
     print(f"Test:  {len(X_test):,}")
 
-    print("\nРаспределение классов в Train:")
-    print(
-        dict(zip(
-            *np.unique(y_train, return_counts=True)
-        ))
-    )
+    print("\nРаспределение классов в Train (0=Human, 1=AI):")
+    print(dict(zip(*np.unique(y_train, return_counts=True))))
 
-    print("\nРаспределение классов в Test:")
-    print(
-        dict(zip(
-            *np.unique(y_test, return_counts=True)
-        ))
-    )
+    print("\nРаспределение классов в Test (0=Human, 1=AI):")
+    print(dict(zip(*np.unique(y_test, return_counts=True))))
 
     # =========================
-    # TF-IDF + LOGISTIC REGRESSION
+    # TF-IDF (WORD + CHAR_WB) + LOGISTIC REGRESSION
     # =========================
 
-    print("\nОбучаем TF-IDF + Logistic Regression...")
+    print("\nОбучаем TF-IDF (word + char_wb) + Logistic Regression...")
 
-    model = Pipeline([
+    features = FeatureUnion([
         (
-            "tfidf",
+            "word_tfidf",
             TfidfVectorizer(
-                max_features=MAX_FEATURES,
-                ngram_range=NGRAM_RANGE,
+                analyzer="word",
+                max_features=MAX_WORD_FEATURES,
+                ngram_range=WORD_NGRAM_RANGE,
                 sublinear_tf=True,
                 min_df=2,
                 max_df=0.98,
-                strip_accents=None,
                 dtype=np.float32,
             ),
         ),
+        (
+            "char_tfidf",
+            TfidfVectorizer(
+                analyzer="char_wb",
+                max_features=MAX_CHAR_FEATURES,
+                ngram_range=CHAR_NGRAM_RANGE,
+                sublinear_tf=True,
+                min_df=3,
+                max_df=0.98,
+                dtype=np.float32,
+            ),
+        ),
+    ])
+
+    model = Pipeline([
+        ("features", features),
         (
             "classifier",
             LogisticRegression(
@@ -413,42 +342,23 @@ def main():
     # ОЦЕНКА
     # =========================
 
-    print("\nОцениваем модель на исходном test split...")
-
+    print("\nОцениваем модель на объединённом test split...")
     y_pred = model.predict(X_test)
     y_prob = model.predict_proba(X_test)[:, 1]
 
     metrics = {
-        "accuracy": float(
-            accuracy_score(y_test, y_pred)
-        ),
-        "precision_ai": float(
-            precision_score(
-                y_test, y_pred, zero_division=0
-            )
-        ),
-        "recall_ai": float(
-            recall_score(
-                y_test, y_pred, zero_division=0
-            )
-        ),
-        "f1_ai": float(
-            f1_score(
-                y_test, y_pred, zero_division=0
-            )
-        ),
-        "roc_auc": float(
-            roc_auc_score(y_test, y_prob)
-        ),
+        "accuracy": float(accuracy_score(y_test, y_pred)),
+        "precision_ai": float(precision_score(y_test, y_pred, zero_division=0)),
+        "recall_ai": float(recall_score(y_test, y_pred, zero_division=0)),
+        "f1_ai": float(f1_score(y_test, y_pred, zero_division=0)),
+        "roc_auc": float(roc_auc_score(y_test, y_prob)),
     }
 
     print("\n=== TEST METRICS ===")
-
     for name, value in metrics.items():
         print(f"{name}: {value:.4f}")
 
     print("\n=== Classification report ===")
-
     print(classification_report(
         y_test,
         y_pred,
@@ -458,29 +368,14 @@ def main():
     ))
 
     print("=== Confusion matrix ===")
-
-    print(confusion_matrix(
-        y_test,
-        y_pred,
-        labels=[0, 1]
-    ))
+    print(confusion_matrix(y_test, y_pred, labels=[0, 1]))
 
     # =========================
     # СОХРАНЕНИЕ
     # =========================
 
-    with open(
-        "logreg_metrics.json",
-        "w",
-        encoding="utf-8"
-    ) as file:
-
-        json.dump(
-            metrics,
-            file,
-            ensure_ascii=False,
-            indent=2
-        )
+    with open("logreg_metrics.json", "w", encoding="utf-8") as file:
+        json.dump(metrics, file, ensure_ascii=False, indent=2)
 
     joblib.dump(model, MODEL_PATH)
 
@@ -492,10 +387,8 @@ def main():
 # ПРОГНОЗ ДЛЯ НОВОГО ТЕКСТА
 # =========================
 
-def predict_text(text, model_path=MODEL_PATH):
-
+def predict_text(text, model_path=MODEL_PATH, threshold=THRESHOLD):
     model = joblib.load(model_path)
-
     sentences = split_into_sentences(text)
 
     if not sentences:
@@ -504,68 +397,34 @@ def predict_text(text, model_path=MODEL_PATH):
         }
 
     probabilities = model.predict_proba(sentences)[:, 1]
+    lengths = np.array([len(s) for s in sentences], dtype=np.float64)
 
     sentence_results = []
-
-    for sentence, probability in zip(
-        sentences,
-        probabilities
-    ):
-
-        prediction = (
-            "AI" if probability >= THRESHOLD else "Human"
-        )
-
+    for sentence, probability in zip(sentences, probabilities):
+        prediction = "AI" if probability >= threshold else "Human"
         sentence_results.append({
             "text": sentence,
-            "ai_probability": round(
-                float(probability), 4
-            ),
-            "prediction": prediction
+            "ai_probability": round(float(probability), 4),
+            "prediction": prediction,
         })
 
-    overall_probability = float(
-        np.mean(probabilities)
-    )
+    weighted_probability = float(np.average(probabilities, weights=lengths))
+    mean_probability = float(np.mean(probabilities))
+    ai_sentence_ratio = float(np.mean(probabilities >= threshold))
 
-    overall_prediction = (
-        "AI"
-        if overall_probability >= THRESHOLD
-        else "Human"
-    )
+    overall_prediction = "AI" if weighted_probability >= threshold else "Human"
 
     return {
         "text": text,
-        "ai_probability": round(
-            overall_probability, 4
-        ),
+        "ai_probability": round(weighted_probability, 4),
+        "mean_ai_probability": round(mean_probability, 4),
+        "ai_sentence_ratio": round(ai_sentence_ratio, 4),
+        "sentence_count": len(sentences),
+        "char_count": len(text),
         "prediction": overall_prediction,
-        "sentences": sentence_results
+        "sentences": sentence_results,
     }
 
 
-# =========================
-# ЗАПУСК
-# =========================
-
 if __name__ == "__main__":
-
     main()
-
-    # Пример проверки нового текста
-    text = """
-    Здравствуйте! Направляю вам отчет по проекту.
-    Все поставленные задачи были успешно выполнены.
-    Буду рад обсудить дальнейшие шаги сотрудничества.
-    """
-
-    result = predict_text(text)
-
-    print("\nРезультат анализа:")
-    print(
-        json.dumps(
-            result,
-            ensure_ascii=False,
-            indent=4
-        )
-    )
