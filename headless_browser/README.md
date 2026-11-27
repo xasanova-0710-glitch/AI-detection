@@ -9,9 +9,48 @@
 Если ИИ переписал только видимый текст внутри неизменённых тегов,
 это не основание ставить HTML-метку 1.
 
-Три файла: main.py — сбор и предсказания; train.py — обучение и оценка;
-test_pipeline.py — тесты и валидация. Python 3.11+.
-Все команды выполняются из папки скриптов в выбранном Python-окружении.
+Python 3.11+. Все команды выполняются из папки `headless_browser`.
+
+## Вердикт по HTML и передача данных
+
+`analyze.py` принимает EML, локальный HTML или URL. Для оценки HTML нужны обученные
+веса в каталоге `model/` или по пути `--model`.
+
+```shell
+python analyze.py mail.eml result.json --model runs/authored_html/model --device cpu
+```
+
+- `result.json` содержит оценку AI-происхождения HTML и вердикт по порогу из модели.
+- `result.txt` содержит текст для текстового детектора. Используется `text/plain` с
+  резервным извлечением текста из HTML.
+- `result.images/manifest.json` перечисляет изображения и их имена файлов для
+  детектора картинок. Сохраняются MIME-вложения, встроенные MIME-изображения и
+  изображения из `<img src="data:image/…">`.
+
+Для встраивания `preprocessing.load_document(source)` возвращает `document.text`,
+`document.images` с байтами и MIME-типами и `document.record` с HTML.
+`analyze.export_images(document, directory)` сохраняет изображения, когда принимающему
+блоку нужны пути к файлам. Текст и изображения можно получить до загрузки весов.
+
+## Подготовка данных и дообучение
+
+`authored_layouts.py` содержит HTML-макеты для полных и частичных переработок.
+`run_local.py` формирует датасет, сохраняет разбиение исходных групп и семейств макетов,
+дообучает DistilBERT, подбирает порог на validation и записывает метрики test.
+Распакуйте исходный `colab_inputs.zip` в `headless_browser`, чтобы получить
+`data/dataset.jsonl` и `data/dataset.manifest.json`.
+
+```shell
+python run_local.py --stage prepare
+python run_local.py --stage train --device cuda
+```
+
+Результаты сохраняются в `runs/authored_html/`. Весам и данным соответствуют
+правила в `.gitignore`. Для Colab доступен `pipeline_colab.ipynb`.
+В архиве применения, который создаёт ноутбук, команда запуска называется `main.py`.
+
+`main.py` в репозитории собирает датасеты, `train.py` обучает и оценивает модель,
+`test_pipeline.py` проверяет их интерфейсы.
 
 ## Установка
 
