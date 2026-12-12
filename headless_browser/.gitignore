@@ -1,4 +1,17 @@
 __pycache__/
 .venv/
+.venv-html-run/
+.hf-cache/
+.uv-cache/
+.run-cells/
+.run-deps/
 data/
 artifacts/
+runs/
+model/
+*.safetensors
+pytorch_model*.bin
+html_runtime.zip
+prepared_dataset.zip
+.env
+.env.*
