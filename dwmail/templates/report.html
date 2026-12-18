@@ -70,10 +70,15 @@ mark{padding:2px 3px;border-radius:4px}
     </figure>
     <div>
       <div class="row"><h3>{{ item.filename }}</h3>
-      <strong>{{ 'Оценка ИИ %.1f%%'|format(item.probability*100) if item.probability is not none else 'Без оценки ИИ' }}</strong></div>
+      <strong>{% if item.review %}Нужна проверка{% elif item.probability is not none %}Оценка ИИ {{ '%.1f%%'|format(item.probability*100) }}{% else %}Без оценки ИИ{% endif %}</strong></div>
       <p class="muted">{{ 'Вложение' if item.source == 'attachment' else 'Встроенное изображение' }}
+      {% if item.palette_size %} · Цветов в палитре {{ item.palette_size }}{% endif %}
       {% if item.threshold is defined %} · Порог модели {{ '%.1f%%'|format(item.threshold*100) }}{% endif %}</p>
-      <p>{{ item.error or item.explanation }}</p>
+      {% if item.review %}
+      <p class="warning">{{ item.review }} Изображение исключено из индекса.</p>
+      <details><summary>Предварительная оценка {{ '%.1f%%'|format(item.probability*100) }}</summary><p>{{ item.explanation }}</p></details>
+      {% else %}<p>{{ item.error or item.explanation }}</p>{% endif %}
+      {% if item.generator_markers %}<p class="warning">В метаданных указано ПО для генерации · {{ item.generator_markers|join(', ') }}. Метаданные можно изменить.</p>{% endif %}
       {% for code in item.qr %}
       <div class="qr"><strong>QR · {{ code.domain or 'Текст' }}</strong><br><code dir="auto">{{ code.text }}</code>
       {% for signal in code.signals %}<p class="warning">{{ signal }}</p>{% endfor %}</div>

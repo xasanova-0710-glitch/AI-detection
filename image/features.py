@@ -14,6 +14,11 @@ NAMES = {
     "frequency": "доля энергии высоких частот",
     "diagonal": "доля энергии диагональных частот",
     "chroma": "перепады цветности",
+    "quiet_detail": "уровень детализации гладких участков",
+    "busy_detail": "уровень детализации границ",
+    "diagonal_change": "перепад яркости по диагоналям",
+    "fine_color": "изменение цвета между соседними строками",
+    "clipped": "доля очень светлых и тёмных пикселей",
 }
 
 freq = np.fft.fftfreq(32)
@@ -32,10 +37,17 @@ def extract_image_features(image: Image.Image) -> np.ndarray:
     power = np.abs(np.fft.fft2(gray - gray.mean())) ** 2
     total = max(power.sum(), 1e-10)
     chroma = rgb - gray[:, :, None]
+    residual = np.abs(center - neighbors.mean(axis=0))
+    smooth = gradient.mean(axis=0) < 10
+    cross = np.diff(np.diff(gray, axis=0), axis=1)
     return np.array([
         gray.std(), chroma.std(), np.ptp(rgb, axis=2).mean(),
         gradient.mean(), (gradient < 3).mean(), (gradient > 40).mean(),
-        np.abs(center - neighbors.mean(axis=0)).mean(), extrema.mean(),
+        residual.mean(), extrema.mean(),
         power[HIGH].sum() / total, power[DIAGONAL].sum() / total,
         np.abs(np.diff(chroma, axis=1)).mean(),
+        residual[smooth].sum() / max(1, smooth.sum()),
+        residual[~smooth].sum() / max(1, (~smooth).sum()),
+        np.abs(cross).mean(), np.abs(np.diff(chroma, axis=0)).mean(),
+        ((gray <= 5) | (gray >= 250)).mean(),
     ])

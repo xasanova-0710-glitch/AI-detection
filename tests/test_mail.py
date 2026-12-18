@@ -7,10 +7,13 @@ from io import BytesIO
 from pathlib import Path
 
 import qrcode
+import numpy as np
 from fastapi.testclient import TestClient
+from PIL import Image, PngImagePlugin
 
 from app import app
 from dwmail.pipeline import analyze_email
+from image.train import choose_threshold
 
 
 class MailTests(unittest.TestCase):
@@ -59,6 +62,31 @@ class MailTests(unittest.TestCase):
         for name in ("broken.eml", "mail.txt"):
             response = self.client.post("/api/analyze", files={"file": (name, b"broken")})
             self.assertEqual(response.status_code, 400)
+
+    def test_graphics_are_described_without_overriding_the_text(self):
+        msg = EmailMessage()
+        msg.set_content("Давайте встретимся завтра после обеда.")
+        banner = Image.linear_gradient("L").resize((300, 60))
+        icon = Image.new("RGB", (16, 16), "blue")
+        for picture in (banner, icon):
+            buf = BytesIO()
+            metadata = PngImagePlugin.PngInfo()
+            metadata.add_text("Software", "ComfyUI")
+            picture.save(buf, format="PNG", pnginfo=metadata)
+            msg.add_attachment(buf.getvalue(), maintype="image", subtype="png")
+        report = analyze_email(msg.as_bytes())
+        first, second = report["images"]
+        self.assertIn("review", first)
+        self.assertIsNotNone(first["probability"])
+        self.assertEqual(second["generator_markers"], ["ComfyUI"])
+        self.assertEqual(second["palette_size"], 1)
+        self.assertIsNone(second["probability"])
+        self.assertEqual(report["index"], report["text"]["probability"])
+
+    def test_validation_fpr_constraint_with_tied_scores(self):
+        labels = np.array([0] * 10 + [1] * 4)
+        scores = np.array([0.1] * 8 + [0.6, 0.6, 0.6, 0.6, 0.7, 0.8])
+        self.assertEqual(choose_threshold(labels, scores), 0.7)
 
 
 if __name__ == "__main__":

@@ -44,13 +44,43 @@ def predict(image):
     }
 
 
-def is_graphic(image, has_qr):
-    if image.getcolors(16) is not None:
-        return True
-    if has_qr:
-        gray = np.asarray(image.convert("L"))
-        return np.mean((gray < 11) | (gray > 244)) > 0.9
-    return False
+def generator_markers(source):
+    """Метки программ редактируемы. Содержимое промптов в отчёт не копируем."""
+    fields = [str(source.info.get(key, ""))[:2048] for key in ("Software", "Comment", "Description")]
+    try:
+        fields.append(str(source.getexif().get(305, ""))[:2048])
+    except (OSError, ValueError, SyntaxError):
+        pass
+    names = ("Stable Diffusion", "Midjourney", "DALL-E", "ComfyUI", "InvokeAI", "Adobe Firefly")
+    values = " ".join(fields).casefold()
+    return [name for name in names if name.casefold() in values]
+
+
+def describe_image(image, result):
+    """Отдельная проверка применимости фотомодели к графике из писем."""
+    short, long = sorted(image.size)
+    colors = image.getcolors(256)
+    result["palette_size"] = len(colors) if colors else None
+    if long == 1:
+        return "Пиксель 1 × 1. Может использоваться для разметки или учёта открытий."
+    if short < 32:
+        return "Мелкая графика. Короткая сторона меньше 32 пикселей."
+    if colors and len(colors) <= 16:
+        return "QR-код на однотонном фоне." if result["qr"] else "Графика с ограниченной палитрой."
+    histogram = image.convert("L").histogram()
+    pixels = image.width * image.height
+    dark, light = sum(histogram[:16]), sum(histogram[240:])
+    if result["qr"] and (dark + light) / pixels > 0.9:
+        return "Контрастная графика с QR-кодом."
+
+    # These are review rules for email graphics, separate from the CIFAKE threshold.
+    if long >= 3 * short:
+        result["review"] = "Вытянутая форма, характерная для баннера."
+    elif colors:
+        result["review"] = "Ограниченная палитра, возможен логотип или значок."
+    elif long > 64 and max(dark, light) / pixels >= 0.25:
+        result["review"] = "После уменьшения картинки с большой светлой или тёмной областью оценка ненадёжна."
+    return None
 
 
 def analyze_image(payload: bytes, previews=None) -> dict:
@@ -65,7 +95,8 @@ def analyze_image(payload: bytes, previews=None) -> dict:
         else:
             image = image.convert("RGB")
         result = {"format": source.format, "width": image.width, "height": image.height,
-                  "sha256": hashlib.sha256(payload).hexdigest(), "qr": decode_qr(image)}
+                  "sha256": hashlib.sha256(payload).hexdigest(), "qr": decode_qr(image),
+                  "generator_markers": generator_markers(source)}
     if previews is not None:
         thumb = image.copy()
         thumb.thumbnail((240, 160))
@@ -73,12 +104,12 @@ def analyze_image(payload: bytes, previews=None) -> dict:
         thumb.save(buffer, format="PNG")
         previews[result["sha256"]] = base64.b64encode(buffer.getvalue()).decode("ascii")
 
-    if min(image.size) < 32:
-        result.update(probability=None, explanation="Меньше 32 пикселей по одной стороне. Оценка пропущена.")
-    elif is_graphic(image, result["qr"]):
-        result.update(probability=None, explanation="Графика с малым числом оттенков вне области обучения модели.")
+    reason = describe_image(image, result)
+    if reason:
+        result.update(probability=None, explanation=reason)
     else:
         result.update(predict(image))
+    result["included_in_index"] = result["probability"] is not None and "review" not in result
     return result
 
 
@@ -91,6 +122,7 @@ def analyze_images(images, previews=None) -> dict:
         try:
             item.update(analyze_image(source.data, previews))
         except (ValueError, OSError, SyntaxError, RuntimeError, Image.DecompressionBombError):
-            item.update(probability=None, qr=[], error="Файл повреждён, слишком велик или формат не поддерживается.")
+            item.update(probability=None, qr=[], included_in_index=False,
+                        error="Файл повреждён, слишком велик или формат не поддерживается.")
         results.append(item)
     return {"images": results, "skipped_images": len(images) - len(results)}

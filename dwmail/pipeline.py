@@ -92,7 +92,7 @@ def analyze_email(raw: bytes, filename="mail.eml", previews=None, threshold=THRE
     text = score_text(mail["body"], threshold)
     markup = mail["html"]
     # Repeated logos should not increase the weight of the image channel.
-    scores = {img["sha256"]: img["probability"] for img in pictures["images"] if img["probability"] is not None}
+    scores = {img["sha256"]: img["probability"] for img in pictures["images"] if img["included_in_index"]}
     channels = {"text": text["probability"], "images": float(np.mean(list(scores.values()))) if scores else None,
                 "html": markup["probability"]}
     base = {"text": 0.7, "images": 0.3, "html": 0.2}
@@ -109,7 +109,7 @@ def analyze_email(raw: bytes, filename="mail.eml", previews=None, threshold=THRE
     flagged = [f"Предложение {n}" for n, s in enumerate(text["sentences"], 1)
                if s.get("prob") is not None and s["prob"] >= threshold]
     flagged.extend(img["filename"] for img in pictures["images"]
-                   if img["probability"] is not None and img["probability"] >= img["threshold"])
+                   if img["included_in_index"] and img["probability"] >= img["threshold"])
     if markup["probability"] is not None and markup["probability"] >= markup["threshold"]:
         flagged.append("HTML")
     return {"filename": filename, **mail, **pictures, "text": text, "channels": channels,
