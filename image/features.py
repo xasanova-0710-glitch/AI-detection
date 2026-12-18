@@ -1,0 +1,41 @@
+"""Общие признаки для обучения и анализа. Масштаб соответствует CIFAKE."""
+import numpy as np
+from PIL import Image
+
+NAMES = {
+    "contrast": "контраст",
+    "color": "разброс цветовых каналов",
+    "saturation": "средний размах каналов RGB",
+    "gradient": "средний перепад яркости",
+    "flat": "доля гладких участков",
+    "edges": "доля резких границ",
+    "residual": "отклонение от соседних пикселей",
+    "texture": "доля локальных экстремумов",
+    "frequency": "доля энергии высоких частот",
+    "diagonal": "доля энергии диагональных частот",
+    "chroma": "перепады цветности",
+}
+
+freq = np.fft.fftfreq(32)
+HIGH = np.hypot(freq[:, None], freq) >= 0.3
+DIAGONAL = (abs(freq[:, None]) >= 0.2) & (abs(freq) >= 0.2)
+
+
+def extract_image_features(image: Image.Image) -> np.ndarray:
+    small = image.resize((32, 32), Image.Resampling.LANCZOS)
+    rgb = np.asarray(small, dtype=float)
+    gray = np.asarray(small.convert("L"), dtype=float)
+    center = gray[1:-1, 1:-1]
+    neighbors = np.stack([gray[1:-1, :-2], gray[1:-1, 2:], gray[:-2, 1:-1], gray[2:, 1:-1]])
+    gradient = np.abs(neighbors - center)
+    extrema = (center > neighbors.max(axis=0)) | (center < neighbors.min(axis=0))
+    power = np.abs(np.fft.fft2(gray - gray.mean())) ** 2
+    total = max(power.sum(), 1e-10)
+    chroma = rgb - gray[:, :, None]
+    return np.array([
+        gray.std(), chroma.std(), np.ptp(rgb, axis=2).mean(),
+        gradient.mean(), (gradient < 3).mean(), (gradient > 40).mean(),
+        np.abs(center - neighbors.mean(axis=0)).mean(), extrema.mean(),
+        power[HIGH].sum() / total, power[DIAGONAL].sum() / total,
+        np.abs(np.diff(chroma, axis=1)).mean(),
+    ])
