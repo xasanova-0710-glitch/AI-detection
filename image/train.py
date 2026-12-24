@@ -73,6 +73,20 @@ def evaluate(labels, scores, threshold):
     }
 
 
+def save_model(path, artifact):
+    """Одна строка на дерево, прочие параметры оставляем читаемыми."""
+    data = dict(artifact)
+    if "details" in data:
+        detail = data["details"] = dict(data["details"])
+        trees = detail.pop("trees")
+        detail["trees"] = "__TREES__"
+        lines = [json.dumps(tree, separators=(",", ":")) for tree in trees]
+        text = json.dumps(data, indent=2).replace('"__TREES__"', "[\n      " + ",\n      ".join(lines) + "\n    ]")
+    else:
+        text = json.dumps(data, indent=2)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
 def train(path):
     with ZipFile(path) as archive:
         batches = samples(archive)
@@ -95,7 +109,12 @@ def train(path):
         "threshold": threshold, "max_validation_fpr": MAX_VALIDATION_FPR, **results,
     }
     print(threshold, results)
-    Path(__file__).with_name("model.json").write_text(json.dumps(artifact, indent=2), encoding="utf-8")
+    path = Path(__file__).with_name("model.json")
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if "details" in existing:
+            artifact["details"] = existing["details"]
+    save_model(path, artifact)
 
 
 if __name__ == "__main__":

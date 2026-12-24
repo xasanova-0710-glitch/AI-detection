@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from .details import GROUPS, PATCH, details, score
 from .features import NAMES, extract_image_features
 from .qr import decode_qr
 
@@ -27,23 +28,36 @@ def model():
 
 def predict(image):
     params = model()
-    values = extract_image_features(image)
-    contributions = (values - params["mean"]) / params["scale"] * params["weights"]
-    logit = float(contributions.sum() + params["intercept"])
-    probability = 1 / (1 + math.exp(-max(-700, min(700, logit))))
+    if min(image.size) >= PATCH and "details" in params:
+        params = params["details"]
+        features = details(image)
+        probability, groups = score(features, params)
+        contributions = np.array(list(groups.values()))
+        names = list(GROUPS.values())
+        method = "details"
+        intro = ("Модель NTIRE и Defactify проверила всю картинку и четыре фрагмента "
+                 "в исходном разрешении.")
+    else:
+        values = extract_image_features(image)
+        features = dict(zip(NAMES, values.tolist()))
+        contributions = (values - params["mean"]) / params["scale"] * params["weights"]
+        logit = float(contributions.sum() + params["intercept"])
+        probability = 1 / (1 + math.exp(-max(-700, min(700, logit))))
+        names = list(NAMES.values())
+        method = "cifake"
+        intro = "Модель CIFAKE проверила уменьшенную копию 32 × 32."
     strongest = np.argsort(-np.abs(contributions))[:3]
     above = probability >= params["threshold"]
     decision = ("Порог достигнут. Модель нашла признаки генерации ИИ." if above else
                 "Оценка ниже порога. Признаков генерации ИИ недостаточно.")
-    reasons = [f"{decision} По одной оценке нельзя установить происхождение картинки."]
-    names = list(NAMES.values())
+    reasons = [f"{decision} {intro} По одной оценке нельзя установить происхождение картинки."]
     for sign, effect in [(1, "В пользу генерации ИИ"), (-1, "В пользу обычного фото")]:
         group = [names[i] for i in strongest if sign * contributions[i] > 0]
         if group:
             reasons.append(f"{effect} — {', '.join(group)}.")
     return {
         "probability": probability, "threshold": params["threshold"],
-        "features": dict(zip(NAMES, values.tolist())),
+        "features": features, "model": method,
         "explanation": " ".join(reasons),
     }
 
