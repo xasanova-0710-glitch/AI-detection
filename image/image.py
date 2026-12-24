@@ -32,15 +32,19 @@ def predict(image):
     logit = float(contributions.sum() + params["intercept"])
     probability = 1 / (1 + math.exp(-max(-700, min(700, logit))))
     strongest = np.argsort(-np.abs(contributions))[:3]
-    reasons = []
-    for index in strongest:
-        name = list(NAMES.values())[index]
-        direction = "повышает" if contributions[index] > 0 else "снижает"
-        reasons.append(f"{name[0].upper()}{name[1:]} ({values[index]:.3f}) {direction} оценку ИИ")
+    above = probability >= params["threshold"]
+    decision = ("Порог достигнут. Модель нашла признаки генерации ИИ." if above else
+                "Оценка ниже порога. Признаков генерации ИИ недостаточно.")
+    reasons = [f"{decision} По одной оценке нельзя установить происхождение картинки."]
+    names = list(NAMES.values())
+    for sign, effect in [(1, "В пользу генерации ИИ"), (-1, "В пользу обычного фото")]:
+        group = [names[i] for i in strongest if sign * contributions[i] > 0]
+        if group:
+            reasons.append(f"{effect} — {', '.join(group)}.")
     return {
         "probability": probability, "threshold": params["threshold"],
         "features": dict(zip(NAMES, values.tolist())),
-        "explanation": ". ".join(reasons) + ".",
+        "explanation": " ".join(reasons),
     }
 
 
@@ -106,9 +110,13 @@ def analyze_image(payload: bytes, previews=None) -> dict:
 
     reason = describe_image(image, result)
     if reason:
-        result.update(probability=None, explanation=reason)
+        result.update(probability=None, explanation=reason + " Для такой графики оценка ненадёжна. "
+                      "Приложение не учитывает её в индексе письма.")
     else:
         result.update(predict(image))
+    if result["qr"]:
+        result["explanation"] += (" QR-код прочитан на этом компьютере. Приложение не открывает "
+                                  "ссылки и не проверяет безопасность сайта.")
     result["included_in_index"] = result["probability"] is not None and "review" not in result
     return result
 

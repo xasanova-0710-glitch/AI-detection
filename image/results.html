@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DW-1 · Проверка модели изображений</title>
+<style>
+*{box-sizing:border-box} body{margin:0 auto;background:#f3f6f7;color:#152e3d;font:16px/1.53 Segoe UI,Arial,sans-serif;max-width:1060px;padding:24px}
+header,section{border-radius:16px;background:white;margin:0 0 16px;padding:26px 30px}header{background:#11354a;color:white}
+header small{font-weight:bold;letter-spacing:1.6px;color:#99e4da}h1{line-height:1.15;font-size:clamp(28px,4vw,40px);margin:14px 0}
+h2{font-size:23px;margin:0 0 12px}h3{margin:18px 0 4px}p{margin:8px 0}.scroll{overflow:auto;margin:14px 0}
+table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #dae4e9}th{background:#e8f3f2;color:#155d5c;font-size:14px}td:first-child,th:first-child{text-align:left;font-weight:bold}
+tr:hover td{background:#f1faf9}.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pair p{background:#fff3dd;border-radius:10px;padding:14px;margin:0}
+strong{color:#8f4802}a{color:#066667}code{background:#f1f5f8;overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:700px){body{padding:10px}header,section{padding:16px}.pair{grid-template-columns:1fr}}
+@media print{body{background:white;padding:0;font-size:11pt}header,section{padding:8px 0;color:#142d3c}header small{color:#155d5c}.scroll{overflow:visible}table,th{font-size:9pt}td,th{padding:6px}section{break-inside:avoid}}
+</style>
+<header><small>DW-1 &nbsp; / &nbsp; МОДУЛЬ ИЗОБРАЖЕНИЙ</small>
+<h1>Как модель распознаёт ИИ-изображения</h1>
+<p>1 624 файла из двух внешних выборок. Модель дала оценку 1 603 изображениям. Проверяем происхождение картинок. Качество распознавания QR-кодов и анализа писем здесь не измерялось.</p></header>
+<section><h2>Одна модель, один порог</h2>
+<p>Модель обучалась на CIFAKE. На новых данных сохранили её веса и порог 47,74 %. Срабатывание означает, что оценка модели достигла порога. Оно не доказывает участие ИИ.</p>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Оценено</th><th>ROC-AUC</th><th>F1</th><th>Precision</th><th>Recall</th><th>Ложные тревоги</th></tr></thead><tbody><tr><td>CIFAKE</td><td>4000</td><td>0,916</td><td>0,840</td><td>0,853</td><td>0,827</td><td>14,3 %</td></tr><tr><td>NTIRE</td><td>379</td><td>0,759</td><td>0,824</td><td>0,724</td><td>0,957</td><td>77,0 %</td></tr><tr><td>Defactify</td><td>1224</td><td>0,640</td><td>0,266</td><td>0,919</td><td>0,155</td><td>6,8 %</td></tr></tbody></table></div>
+<div class="pair"><p><strong>NTIRE · много ложных тревог</strong><br>Из 122 оценённых настоящих фото модель ошибочно отметила 94. Высокий F1 скрывает эту проблему, потому что модель нашла 246 из 257 ИИ-картинок.</p>
+<p><strong>Defactify · много пропусков</strong><br>Из 1 017 ИИ-картинок модель нашла 158 и пропустила 859. Из 207 настоящих фото ошибочно отметила 14.</p></div>
+<p>Первая строка взята из сохранённых результатов теста CIFAKE, по 2 000 изображений каждого класса. Две следующие строки получены при новой проверке. В них учтены все численные оценки, в том числе предварительные.</p>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Нашли ИИ</th><th>Пропустили ИИ</th><th>Верно узнали фото</th><th>Ложные тревоги</th></tr></thead><tbody><tr><td>NTIRE</td><td>246</td><td>11</td><td>28</td><td>94</td></tr><tr><td>Defactify</td><td>158</td><td>859</td><td>193</td><td>14</td></tr></tbody></table></div>
+<h3>Как читать таблицу</h3>
+<p><b>ROC-AUC</b> показывает, как часто модель ставит ИИ-картинке оценку выше, чем настоящей, при случайном выборе пары. Значение 0,5 соответствует случайному ранжированию.</p>
+<p><b>Precision</b> — доля настоящих попаданий среди срабатываний. <b>Recall</b> — доля найденных ИИ-картинок среди всех сгенерированных. <b>F1</b> объединяет их в одно число. <b>Ложные тревоги</b> — доля ошибочных срабатываний среди оценённых настоящих фото.</p>
+<p>Состав выборок различается. В Defactify картинок ИИ почти в пять раз больше, чем фото. Само по себе высокое значение Precision не означает, что модель находит большинство генераций.</p></section>
+<section><h2>Что приложение учитывает в индексе письма</h2>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Всего</th><th>Фото</th><th>ИИ</th><th>Без оценки</th><th>На проверку</th><th>В индексе</th><th>Доля</th></tr></thead><tbody><tr><td>NTIRE</td><td>400</td><td>143</td><td>257</td><td>21</td><td>41</td><td>338</td><td>84,5 %</td></tr><tr><td>Defactify</td><td>1224</td><td>207</td><td>1017</td><td>0</td><td>92</td><td>1132</td><td>92,5 %</td></tr></tbody></table></div>
+<p>В NTIRE 21 фотография превысила лимит 12 мегапикселей. Такие файлы остались без оценки. Ещё 41 изображение NTIRE и 92 из Defactify получили предварительную оценку из-за ограниченного числа цветов или больших светлых либо тёмных областей. Эти оценки видны в приложении, но не влияют на индекс.</p>
+<h3>Метрики только по изображениям, допущенным в индекс</h3>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Оценено</th><th>ROC-AUC</th><th>F1</th><th>Precision</th><th>Recall</th><th>Ложные тревоги</th></tr></thead><tbody><tr><td>NTIRE</td><td>338</td><td>0,760</td><td>0,827</td><td>0,719</td><td>0,974</td><td>79,8 %</td></tr><tr><td>Defactify</td><td>1132</td><td>0,633</td><td>0,276</td><td>0,917</td><td>0,162</td><td>7,9 %</td></tr></tbody></table></div>
+<p>Это оценка отбора отдельных изображений. Итоговый индекс письма зависит и от других модулей.</p></section>
+<section><h2>Разнообразие данных</h2>
+<p><b><a href="https://huggingface.co/datasets/deepfakesMSU/NTIRE-RobustAIGenDetection-train">NTIRE</a></b> · 400 разных файлов из обучающей части конкурса. В наборе встречаются изменения размера, обрезка, сжатие и размытие. Среди оценённых файлов 191 вариант размеров. В таблице авторов есть только классы «фото» и «ИИ», без названий генераторов.</p>
+<p><b><a href="https://huggingface.co/datasets/Rajarshi-Roy-research/Defactify_Image_Dataset">Defactify</a></b> · 1 224 разных файла тестовой части, 881 уникальное описание, 81 вариант размеров, фотографии MS COCO и пять генераторов. В таблице показана доля обнаруженных ИИ-картинок по каждому генератору.</p>
+<div class="scroll"><table><thead><tr><th>Генератор</th><th>Всего</th><th>Нашли ИИ</th><th>Пропустили</th><th>Recall</th></tr></thead><tbody><tr><td>SD 2.1</td><td>210</td><td>39</td><td>171</td><td>18,6 %</td></tr><tr><td>SDXL</td><td>203</td><td>25</td><td>178</td><td>12,3 %</td></tr><tr><td>SD 3</td><td>220</td><td>58</td><td>162</td><td>26,4 %</td></tr><tr><td>DALL-E 3</td><td>201</td><td>25</td><td>176</td><td>12,4 %</td></tr><tr><td>Midjourney v6</td><td>183</td><td>11</td><td>172</td><td>6,0 %</td></tr></tbody></table></div>
+<p>Обе выборки состоят из изображений, а не писем. Выбраны блоки файлов, поэтому результаты нельзя переносить на полные наборы. Для вывода о соответствии ТЗ нужна отдельная проверка на размеченных письмах.</p>
+<h3>Что можно улучшить</h3><p>Модель уменьшает изображения до 32 × 32 пикселей. При этом часть деталей теряется. Стоит проверить признаки при нескольких размерах и подобрать порог на отдельной выборке. Для итоговой проверки оставить новые данные, которые не использовались для настройки.</p></section>
+<section><h2>Как повторить проверку</h2>
+<p>В NTIRE использованы четыре блока по 100 картинок из shard_5.zip с началом на позициях 0, 9 000, 18 000 и 27 000 в порядке архива. В Defactify взята первая группа строк первого тестового файла. Класс 1 означает ИИ, 0 — фото. Версии данных закреплены в <code>image/benchmark.py</code>.</p>
+<p>Из корня проекта в окружении с установленными зависимостями и программой curl выполните две команды. Потребуется около 260 МБ для кэша и доступ к Hugging Face.</p>
+<p><code>python -m pip install pyarrow==27.0.0<br>python -m image.benchmark ../evaluation</code></p>
+<p>В папке evaluation появятся файлы CSV с оценками и JSON с метриками. Поле score — оценка от 0 до 1, prediction — решение по порогу, label — правильный класс, included — учёт в индексе. В JSON scored включает все оценки, included только допущенные в индекс.</p></section></html>

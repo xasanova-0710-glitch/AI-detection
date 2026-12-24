@@ -15,17 +15,17 @@ def describe_payload(text: str) -> dict:
         domain = url.hostname.rstrip(".")
         item["domain"] = domain
         if url.scheme == "http":
-            item["signals"].append("Незашифрованный HTTP")
+            item["signals"].append("В ссылке указан HTTP. При таком соединении данные передаются без шифрования.")
         if url.username is not None:
-            item["signals"].append("Перед доменом указаны данные пользователя")
+            item["signals"].append("В ссылке есть данные пользователя. Адрес сайта начинается после знака @.")
         if any(label.startswith("xn--") for label in domain.split(".")):
-            item["signals"].append("Домен в кодировке Punycode")
+            item["signals"].append("Имя сайта закодировано в Punycode. Проверьте, нет ли подмены похожих букв.")
         try:
             ipaddress.ip_address(domain)
         except ValueError:
             pass
         else:
-            item["signals"].append("Вместо домена указан IP-адрес")
+            item["signals"].append("Вместо имени сайта указан IP-адрес. По нему сложнее узнать отправителя.")
     except ValueError:
         item["signals"].append("Некорректный адрес")
     return item
