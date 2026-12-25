@@ -1,0 +1,11 @@
+*
+!app.py
+!analyze_email.py
+!logreg_sentence_detector.joblib
+!pyproject.toml
+!image/
+!examples/
+!dwmail/
+!headless_browser/
+**/__pycache__/
+headless_browser/model/

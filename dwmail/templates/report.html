@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DW-1 · Анализ письма</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f7;color:#132b3a;font:16px/1.5 "Segoe UI",sans-serif}
+main{width:min(980px,94%);margin:38px auto 60px;overflow-wrap:anywhere}
+header,form,.row,.summary{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{margin-bottom:20px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em}
+h2{font-size:21px;margin-bottom:12px}
+h3{font-size:17px}
+p+p,p+details,details+p{margin-top:8px}
+small,.muted{color:#536774;font-size:14px}
+.brand{font-weight:700;color:#096a61;letter-spacing:.08em;font-size:14px}
+section,form{padding:clamp(16px,3vw,26px);background:white;border:1px solid #d5e0e5;border-radius:14px;margin-bottom:16px}
+input{max-width:100%;font:inherit}
+input::file-selector-button,button,a{display:inline-block;font:inherit;font-weight:600;background:#096a61;color:white;border:0;border-radius:8px;text-decoration:none;padding:10px 18px;cursor:pointer}
+input::file-selector-button,a{background:#e2f2ef;color:#075751;margin-right:8px}
+button:hover,a:hover,input::file-selector-button:hover{background:#134859;color:white}
+.summary{background:#123548;color:white}
+.summary small{color:#c6dee6}
+.score{font-size:36px;font-weight:650;letter-spacing:-.04em}
+article{border-top:1px solid #dae4e9;padding:16px 0;display:grid;grid-template-columns:165px minmax(0,1fr);gap:20px}
+article:last-child{padding-bottom:0}
+figure{margin:0;border-radius:8px;background:#eff4f5;min-height:100px;display:grid;place-items:center;align-content:center;padding:8px}
+img{max-width:100%;max-height:150px;image-rendering:pixelated;width:142px;object-fit:contain}
+.qr{background:#edf6f5;padding:12px 14px;border-radius:8px;margin-top:12px}
+code{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.warning{color:#924309}
+details{margin-top:12px}summary{cursor:pointer;color:#096a61;font-weight:600}
+.body{white-space:pre-wrap;padding-top:12px;line-height:1.9}
+mark{padding:2px 3px;border-radius:4px}
+@media(max-width:580px){main{margin-top:18px}article{grid-template-columns:1fr}button{width:100%}.summary{gap:10px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><div class="brand">DW-1</div><h1>Анализ происхождения письма</h1></div>
+  {% if r %}<a download="report.json" href="data:application/json;base64,{{ download }}">Скачать JSON</a>{% endif %}
+</header>
+<form action="/analyze" method="post" enctype="multipart/form-data">
+  <div><input type="file" name="file" aria-label="Письмо EML" accept=".eml" required>
+    <p class="muted">Файл .eml до 20 МБ. Обработка на локальном сервере.</p>
+  </div>
+  <div><a href="/demo">Открыть пример</a><button type="submit">Проверить письмо</button></div>
+</form>
+{% if error %}<section role="alert">{{ error }}</section>{% endif %}
+{% if r %}
+<section class="summary">
+  <div><h2>{{ r.subject or 'Без темы' }}</h2><p>{{ r.sender }}</p><small>{{ r.filename }}</small></div>
+  <div><small>Индекс ИИ</small><div class="score">{{ '%.1f%%'|format(r.index*100) if r.index is not none else '—' }}</div>
+  {{ {'AI-Generated':'Вероятна генерация ИИ','Human-Written':'Вероятно, написал человек'}.get(r.verdict, r.verdict) }}</div>
+  <div style="width:100%"><small>{{ r.explanation }}</small>
+  {% if r.flagged_zones %}<p>Признаки генерации · {{ r.flagged_zones|join(', ') }}</p>{% endif %}</div>
+</section>
+<section>
+  <div class="row"><h2>Изображения · {{ r.images|length }}</h2><h2>QR-коды · {{ r.qr_count }}</h2></div>
+  {% if not r.images %}<p>Вложенных и встроенных изображений нет.</p>{% endif %}
+  {% for item in r.images %}
+  <article>
+    <figure>
+    {% if item.sha256 in previews %}<img alt="Миниатюра {{ item.filename }}" src="data:image/png;base64,{{ previews[item.sha256] }}">
+    <small>{{ item.format }} · {{ item.width }} × {{ item.height }}</small>{% else %}Нет превью{% endif %}
+    </figure>
+    <div>
+      <div class="row"><h3>{{ item.filename }}</h3>
+      <strong>{% if item.review %}Нужна проверка{% elif item.probability is not none %}Оценка ИИ {{ '%.1f%%'|format(item.probability*100) }}{% else %}Без оценки ИИ{% endif %}</strong></div>
+      <p class="muted">{{ 'Вложение' if item.source == 'attachment' else 'Встроенное изображение' }}
+      {% if item.palette_size %} · Цветов в палитре {{ item.palette_size }}{% endif %}
+      {% if item.threshold is defined %} · Порог модели {{ '%.1f%%'|format(item.threshold*100) }}{% endif %}</p>
+      {% if item.review %}
+      <p class="warning">{{ item.review }} Изображение исключено из индекса.</p>
+      <details><summary>Предварительная оценка {{ '%.1f%%'|format(item.probability*100) }}</summary><p>{{ item.explanation }}</p></details>
+      {% else %}<p>{{ item.error or item.explanation }}</p>{% endif %}
+      {% if item.generator_markers %}<p class="warning">В метаданных указано ПО для генерации · {{ item.generator_markers|join(', ') }}. Метаданные можно изменить.</p>{% endif %}
+      {% for code in item.qr %}
+      <div class="qr"><strong>QR · {{ code.domain or 'Текст' }}</strong><br><code dir="auto">{{ code.text }}</code>
+      {% for signal in code.signals %}<p class="warning">{{ signal }}</p>{% endfor %}</div>
+      {% else %}{% if not item.error %}<p class="muted">QR-код не распознан.</p>{% endif %}{% endfor %}
+    </div>
+  </article>
+  {% endfor %}
+  {% if r.skipped_images %}<p class="warning">Превышен лимит обработки. Пропущено {{ r.skipped_images }}.</p>{% endif %}
+  {% if r.images %}<p class="muted">Модель обучена на CIFAKE 32 × 32. Для баннеров и логотипов оценка может быть ненадёжной. Наличие QR не повышает индекс ИИ.</p>{% endif %}
+</section>
+<section>
+  <h2>Текст письма</h2>
+  {% if r.text.probability is not none %}
+  <p>Оценка с учётом длины предложений <b>{{ '%.1f%%'|format(r.text.probability*100) }}</b></p>
+  <p class="muted">Средняя оценка {{ '%.1f%%'|format(r.text.mean*100) }} · Доля предложений от порога {{ '%.1f%%'|format(r.text.fraction*100) }}</p>
+  {% else %}<p>Нет подходящих предложений для оценки.</p>{% endif %}
+  <div class="body">{% set pos=namespace(value=0) %}{% for s in r.text.sentences %}{{ r.body[pos.value:s.start] }}{% if s.analyzable %}<mark style="background:{{ color(s.prob) }}">{{ s.text }} <b>{{ '%.0f%%'|format(s.prob*100) }}</b></mark>{% else %}{{ s.text }}{% endif %}{% set pos.value=s.end %}{% endfor %}{{ r.body[pos.value:] }}</div>
+</section>
+<section>
+  <h2>HTML и ссылки</h2>
+  {% if r.html.present %}
+  <p>Ссылок · {{ r.html.links|length }} &nbsp; Призывов к действию · {{ r.html.ctas|length }} &nbsp; Внешних изображений · {{ r.html.remote_images }}</p>
+  {% if r.html.warning %}<p class="warning">{{ r.html.warning }}</p>{% endif %}
+  {% if r.html.probability is not none %}<p>Оценка ИИ для разметки {{ '%.1f%%'|format(r.html.probability*100) }}</p>
+  {% else %}<p class="muted">Модель HTML не подключена. Разметка исключена из индекса.</p>{% endif %}
+  {% for link in r.html.links %}<p>{{ link.anchor }} · <code>{{ link.href or 'Без адреса' }}</code></p>{% endfor %}
+  {% if r.html.ctas %}<p>Призывы к действию · {{ r.html.ctas|join(' · ') }}</p>{% endif %}
+  {% else %}<p>HTML-часть отсутствует.</p>{% endif %}
+</section>
+{% endif %}
+</main>
+</body>
+</html>

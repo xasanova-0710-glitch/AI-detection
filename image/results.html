@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DW-1 · Проверка модели изображений</title>
+<style>
+*{box-sizing:border-box} body{margin:0 auto;background:#f3f6f7;color:#152e3d;font:16px/1.53 Segoe UI,Arial,sans-serif;max-width:1060px;padding:24px}
+header,section{border-radius:16px;background:white;margin:0 0 16px;padding:26px 30px}header{background:#11354a;color:white}
+header small{font-weight:bold;letter-spacing:1.6px;color:#99e4da}h1{line-height:1.15;font-size:clamp(28px,4vw,40px);margin:14px 0}
+h2{font-size:23px;margin:0 0 12px}h3{margin:18px 0 4px}p{margin:8px 0}.scroll{overflow:auto;margin:14px 0}
+table{border-collapse:collapse;white-space:nowrap;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #dae4e9}th{background:#e8f3f2;color:#155d5c;font-size:14px}td:first-child,th:first-child{text-align:left;font-weight:bold}
+tr:hover td{background:#f1faf9}.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.pair p{background:#fff3dd;border-radius:10px;padding:14px;margin:0}
+strong{color:#8f4802}a{color:#066667}code{background:#f1f5f8;overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:700px){body{padding:10px}header,section{padding:16px}.pair{grid-template-columns:1fr}}
+@media print{body{background:white;padding:0;font-size:11pt}header,section{padding:8px 0;color:#142d3c}header small{color:#155d5c}.scroll{overflow:visible}table,th{font-size:9pt}td,th{padding:6px}section{break-inside:avoid}}
+</style>
+<header><small>DW-1 &nbsp; / &nbsp; ИЗОБРАЖЕНИЯ</small>
+<h1>Проверка обновлённой модели</h1>
+<p>Сравнили две версии на одних и тех же файлах. Отдельно проверили результат на новой выборке. Всего 3 148 разных картинок из двух наборов.</p></header>
+<section><h2>Что изменилось</h2>
+<div class="pair"><p><strong>NTIRE · меньше ложных тревог</strong><br>На новой выборке модель ошиблась на 19 из 84 настоящих фото. Раньше она ошибалась на 70. При этом число пропущенных генераций выросло с 8 до 44.</p>
+<p><strong>Defactify · больше найденных генераций</strong><br>Модель нашла 522 из 1 029 генераций вместо 159. Ложных тревог стало 13 вместо 8. F1 вырос до 0,668 и остаётся ниже ориентира 0,70.</p></div>
+<p>Раньше модель уменьшала каждую картинку до 32 × 32 пикселей. Теперь для изображений с короткой стороной от 128 пикселей она дополнительно проверяет копию 128 × 128 и четыре участка в исходном разрешении. Учитываются мелкие перепады яркости, текстура, резкость и изменения цвета.</p>
+<p>Для маленьких изображений сохранили модель CIFAKE. На её прежнем тесте из 4 000 файлов ROC-AUC составлял 0,916, F1 — 0,840. QR-коды читаются отдельно.</p></section>
+<section><h2>Прежняя выборка</h2><p>На этих изображениях проверяли первую версию. Её ошибки помогли выбрать, что улучшить.</p><div class="scroll"><table><thead><tr><th>Набор</th><th>Версия</th><th>Оценено</th><th>ROC-AUC</th><th>F1</th><th>Precision</th><th>Recall</th><th>Ложные тревоги</th></tr></thead><tbody>
+<tr><td>NTIRE</td><td>Раньше</td><td>379</td><td>0,759</td><td>0,824</td><td>0,724</td><td>0,957</td><td>77,0%</td></tr>
+<tr><td>NTIRE</td><td>Теперь</td><td>379</td><td>0,835</td><td>0,831</td><td>0,872</td><td>0,794</td><td>24,6%</td></tr>
+<tr><td>Defactify</td><td>Раньше</td><td>1224</td><td>0,640</td><td>0,266</td><td>0,919</td><td>0,155</td><td>6,8%</td></tr>
+<tr><td>Defactify</td><td>Теперь</td><td>1224</td><td>0,835</td><td>0,665</td><td>0,956</td><td>0,510</td><td>11,6%</td></tr></tbody></table></div><div class="scroll"><table><thead><tr><th>Набор</th><th>Фото</th><th>Ложные тревоги</th><th>ИИ</th><th>Нашли ИИ</th><th>Пропустили ИИ</th></tr></thead><tbody>
+<tr><td>NTIRE</td><td>122</td><td>94 → 30</td><td>257</td><td>246 → 204</td><td>11 → 53</td></tr>
+<tr><td>Defactify</td><td>207</td><td>14 → 24</td><td>1017</td><td>158 → 519</td><td>859 → 498</td></tr></tbody></table></div></section>
+<section><h2>Новая выборка</h2><p>Здесь другие изображения из тех же источников. Их оценки не использовали для выбора алгоритма и порога.</p><div class="scroll"><table><thead><tr><th>Набор</th><th>Версия</th><th>Оценено</th><th>ROC-AUC</th><th>F1</th><th>Precision</th><th>Recall</th><th>Ложные тревоги</th></tr></thead><tbody>
+<tr><td>NTIRE</td><td>Раньше</td><td>286</td><td>0,678</td><td>0,833</td><td>0,735</td><td>0,960</td><td>83,3%</td></tr>
+<tr><td>NTIRE</td><td>Теперь</td><td>286</td><td>0,864</td><td>0,834</td><td>0,893</td><td>0,782</td><td>22,6%</td></tr>
+<tr><td>Defactify</td><td>Раньше</td><td>1224</td><td>0,656</td><td>0,266</td><td>0,952</td><td>0,155</td><td>4,1%</td></tr>
+<tr><td>Defactify</td><td>Теперь</td><td>1224</td><td>0,850</td><td>0,668</td><td>0,976</td><td>0,507</td><td>6,7%</td></tr></tbody></table></div><div class="scroll"><table><thead><tr><th>Набор</th><th>Фото</th><th>Ложные тревоги</th><th>ИИ</th><th>Нашли ИИ</th><th>Пропустили ИИ</th></tr></thead><tbody>
+<tr><td>NTIRE</td><td>84</td><td>70 → 19</td><td>202</td><td>194 → 158</td><td>8 → 44</td></tr>
+<tr><td>Defactify</td><td>195</td><td>8 → 13</td><td>1029</td><td>159 → 522</td><td>870 → 507</td></tr></tbody></table></div></section>
+<section><h2>Как читать результаты</h2>
+<p><b>ROC-AUC</b> показывает, насколько хорошо модель ставит генерации выше настоящих фото. Случайное ранжирование даёт около 0,5. <b>Precision</b> — доля верных попаданий среди срабатываний. <b>Recall</b> — доля найденных генераций. <b>F1</b> объединяет Precision и Recall. <b>Ложные тревоги</b> считаются от числа настоящих фото с оценкой.</p>
+<p>В Defactify на одну фотографию приходится около пяти генераций. Поэтому высокий Precision сам по себе не означает, что детектор находит большинство генераций. По одному срабатыванию нельзя установить происхождение картинки или признать письмо спамом.</p></section>
+<section><h2>Что попадёт в индекс письма</h2>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Набор</th><th>Файлов</th><th>Фото</th><th>ИИ</th><th>Без оценки</th><th>На проверку</th><th>В индексе</th></tr></thead><tbody>
+<tr><td>Прежняя</td><td>NTIRE</td><td>400</td><td>143</td><td>257</td><td>21</td><td>41</td><td>338</td></tr>
+<tr><td>Прежняя</td><td>Defactify</td><td>1224</td><td>207</td><td>1017</td><td>0</td><td>92</td><td>1132</td></tr>
+<tr><td>Новая</td><td>NTIRE</td><td>300</td><td>97</td><td>203</td><td>14</td><td>31</td><td>255</td></tr>
+<tr><td>Новая</td><td>Defactify</td><td>1224</td><td>195</td><td>1029</td><td>0</td><td>100</td><td>1124</td></tr></tbody></table></div>
+<p>Основные таблицы учитывают все полученные оценки. Файлы свыше 12 мегапикселей пропущены. Для графики с ограниченной палитрой и кадров с большими светлыми или тёмными областями приложение может показать предварительную оценку без учёта в индексе.</p>
+<h3>Только изображения, допущенные в индекс</h3>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Набор</th><th>Оценено</th><th>ROC-AUC</th><th>F1</th><th>Ложные тревоги</th></tr></thead><tbody>
+<tr><td>Прежняя</td><td>NTIRE</td><td>338</td><td>0,827</td><td>0,831</td><td>27,5%</td></tr>
+<tr><td>Прежняя</td><td>Defactify</td><td>1132</td><td>0,833</td><td>0,658</td><td>12,4%</td></tr>
+<tr><td>Новая</td><td>NTIRE</td><td>255</td><td>0,867</td><td>0,833</td><td>21,3%</td></tr>
+<tr><td>Новая</td><td>Defactify</td><td>1124</td><td>0,848</td><td>0,659</td><td>6,7%</td></tr></tbody></table></div>
+<p>Эта проверка не измеряет качество анализа писем целиком или чтения QR-кодов.</p></section>
+<section><h2>Разнообразие данных</h2>
+<p><a href="https://huggingface.co/datasets/deepfakesMSU/NTIRE-RobustAIGenDetection-train">NTIRE</a> содержит фотографии и генерации с разными видами обработки. Разметка не указывает конкретный генератор. Обе проверки используют выделенные блоки обучающего архива конкурса, а не его закрытый тест.</p>
+<p><a href="https://huggingface.co/datasets/Rajarshi-Roy-research/Defactify_Image_Dataset">Defactify</a> включает фотографии MS COCO и изображения пяти генераторов. В прежней выборке 881 уникальное описание, в новой 894. Для каждого генератора показано, сколько его изображений удалось распознать.</p>
+<div class="scroll"><table><thead><tr><th>Выборка</th><th>Генератор</th><th>Всего</th><th>Нашли раньше</th><th>Нашли теперь</th><th>Recall теперь</th></tr></thead><tbody>
+<tr><td>Прежняя</td><td>SD 2.1</td><td>210</td><td>39</td><td>78</td><td>37,1%</td></tr>
+<tr><td>Прежняя</td><td>SDXL</td><td>203</td><td>25</td><td>112</td><td>55,2%</td></tr>
+<tr><td>Прежняя</td><td>SD 3</td><td>220</td><td>58</td><td>124</td><td>56,4%</td></tr>
+<tr><td>Прежняя</td><td>DALL-E 3</td><td>201</td><td>25</td><td>61</td><td>30,3%</td></tr>
+<tr><td>Прежняя</td><td>Midjourney v6</td><td>183</td><td>11</td><td>144</td><td>78,7%</td></tr>
+<tr><td>Новая</td><td>SD 2.1</td><td>198</td><td>48</td><td>64</td><td>32,3%</td></tr>
+<tr><td>Новая</td><td>SDXL</td><td>201</td><td>19</td><td>109</td><td>54,2%</td></tr>
+<tr><td>Новая</td><td>SD 3</td><td>214</td><td>52</td><td>118</td><td>55,1%</td></tr>
+<tr><td>Новая</td><td>DALL-E 3</td><td>213</td><td>30</td><td>66</td><td>31,0%</td></tr>
+<tr><td>Новая</td><td>Midjourney v6</td><td>203</td><td>10</td><td>165</td><td>81,3%</td></tr></tbody></table></div></section>
+<section><h2>Как проверяли</h2>
+<p>На 4 182 исходных картинках обучили градиентный бустинг из 180 деревьев. На 1 710 отдельных картинках выбрали глубину деревьев и порог 57,5%. На этой стадии ограничили ложные тревоги 15 % на объединённой выборке настоящих фото. На новых данных эта доля может быть выше.</p>
+<p>Один файл NTIRE совпал с файлом независимой проверки. Его исключили из настройки порога. Сравнение по SHA-256 обнаруживает точные дубликаты, но не гарантирует, что похожие сюжеты отсутствуют. Все результаты относятся к выборкам.</p>
+<p>В NTIRE использовали блоки из shard_5.zip. В первом тесте взяли по 100 файлов с позиций 0, 9 000, 18 000 и 27 000. Во втором — по 150 с позиций 3 500 и 25 000. Для Defactify взяли первые группы строк двух разных тестовых файлов. Веса исходной модели CIFAKE сохранены.</p>
+<p>Подробности воспроизведения находятся в <code>image/README.md</code>.</p></section></html>

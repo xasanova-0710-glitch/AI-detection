@@ -1,72 +1,150 @@
-import glob 
-import cv2
+"""Извлечение и оценка изображений письма без записи вложений на диск."""
+import base64
+import hashlib
+import io
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+
 import numpy as np
-import matplotlib.pyplot as plt
-from skimage.feature import local_binary_pattern
+from PIL import Image, ImageOps
 
-real_images = [f for f in glob.glob('/kaggle/input/datasets/birdy654/cifake-real-and-ai-generated-synthetic-images/train/REAL/*.jpg') if ' ' not in f]
-ai_images = [f for f in glob.glob('/kaggle/input/datasets/birdy654/cifake-real-and-ai-generated-synthetic-images/train/FAKE/*.jpg') if ' ' not in f]
+from .details import GROUPS, PATCH, details, score
+from .features import NAMES, extract_image_features
+from .qr import decode_qr
 
-real_img_path = real_images[0]
-ai_img_path = ai_images[0]
+MAX_IMAGES = 24
+MAX_PIXELS = 12_000_000
 
-print(f"Тестируем реальное фото: {real_img_path}")
-print(f"Тестируем ИИ-картинку: {ai_img_path}")
 
-def extract_image_features(image_path, title_prefix=""):
-    img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        print(f"Ошибка загрузки: {image_path}")
-        return None
+@lru_cache(maxsize=1)
+def model():
+    data = json.loads(Path(__file__).with_name("model.json").read_text(encoding="utf-8"))
+    if data["features"] != list(NAMES):
+        raise ValueError("Версия признаков и модели различается")
+    return data
 
-    blurred = cv2.GaussianBlur(img, (5, 5), 0)
-    noise = cv2.absdiff(img, blurred) 
-    noise_level = np.mean(noise)
-    f = np.fft.fft2(img)
-    fshift = np.fft.fftshift(f)
-    magnitude_spectrum = 20 * np.log(np.abs(fshift) + 1)
-    
-    h, w = img.shape
-    center_h, center_w = h//2, w//2
-    high_freq_energy = np.mean(magnitude_spectrum[center_h-50:center_h+50, center_w-50:center_w+50])
 
-    radius = 1
-    n_points = 8 * radius
-    lbp = local_binary_pattern(img, n_points, radius, method='uniform')
-    lbp_variance = np.var(lbp)
+def predict(image):
+    params = model()
+    if min(image.size) >= PATCH and "details" in params:
+        params = params["details"]
+        features = details(image)
+        probability, groups = score(features, params)
+        contributions = np.array(list(groups.values()))
+        names = list(GROUPS.values())
+        method = "details"
+        intro = ("Модель NTIRE и Defactify проверила всю картинку и четыре фрагмента "
+                 "в исходном разрешении.")
+    else:
+        values = extract_image_features(image)
+        features = dict(zip(NAMES, values.tolist()))
+        contributions = (values - params["mean"]) / params["scale"] * params["weights"]
+        logit = float(contributions.sum() + params["intercept"])
+        probability = 1 / (1 + math.exp(-max(-700, min(700, logit))))
+        names = list(NAMES.values())
+        method = "cifake"
+        intro = "Модель CIFAKE проверила уменьшенную копию 32 × 32."
+    strongest = np.argsort(-np.abs(contributions))[:3]
+    above = probability >= params["threshold"]
+    decision = ("Порог достигнут. Модель нашла признаки генерации ИИ." if above else
+                "Оценка ниже порога. Признаков генерации ИИ недостаточно.")
+    reasons = [f"{decision} {intro} По одной оценке нельзя установить происхождение картинки."]
+    for sign, effect in [(1, "В пользу генерации ИИ"), (-1, "В пользу обычного фото")]:
+        group = [names[i] for i in strongest if sign * contributions[i] > 0]
+        if group:
+            reasons.append(f"{effect} — {', '.join(group)}.")
+    return {
+        "probability": probability, "threshold": params["threshold"],
+        "features": features, "model": method,
+        "explanation": " ".join(reasons),
+    }
 
-    print(f"\n📊 {title_prefix}:")
-    print(f"1. Уровень шума: {noise_level:.2f}")
-    print(f"2. Энергия высоких частот (FFT): {high_freq_energy:.2f}")
-    print(f"3. Разброс текстур (LBP Variance): {lbp_variance:.2f}")
-    
-    return noise, magnitude_spectrum, lbp
 
-res_real = extract_image_features(real_img_path, "РЕАЛЬНОЕ ФОТО")
-res_ai = extract_image_features(ai_img_path, "ИИ-КАРТИНКА")
-# --- ВИЗУАЛИЗАЦИЯ ДЛЯ СРАВНЕНИЯ ---
-if res_real and res_ai:
-    fig, axes = plt.subplots(2, 4, figsize=(20, 10))
-    
-    axes[0, 0].imshow(cv2.imread(real_img_path), cmap='gray')
-    axes[0, 0].set_title("Реальное: Оригинал")
-    axes[0, 1].imshow(res_real[0], cmap='gray')
-    axes[0, 1].set_title("Реальное: Шум")
-    axes[0, 2].imshow(res_real[1], cmap='gray')
-    axes[0, 2].set_title("Реальное: FFT")
-    axes[0, 3].imshow(res_real[2], cmap='gray')
-    axes[0, 3].set_title("Реальное: LBP")
+def generator_markers(source):
+    """Метки программ редактируемы. Содержимое промптов в отчёт не копируем."""
+    fields = [str(source.info.get(key, ""))[:2048] for key in ("Software", "Comment", "Description")]
+    try:
+        fields.append(str(source.getexif().get(305, ""))[:2048])
+    except (OSError, ValueError, SyntaxError):
+        pass
+    names = ("Stable Diffusion", "Midjourney", "DALL-E", "ComfyUI", "InvokeAI", "Adobe Firefly")
+    values = " ".join(fields).casefold()
+    return [name for name in names if name.casefold() in values]
 
-    axes[1, 0].imshow(cv2.imread(ai_img_path), cmap='gray')
-    axes[1, 0].set_title("ИИ: Оригинал")
-    axes[1, 1].imshow(res_ai[0], cmap='gray')
-    axes[1, 1].set_title("ИИ: Шум")
-    axes[1, 2].imshow(res_ai[1], cmap='gray')
-    axes[1, 2].set_title("ИИ: FFT")
-    axes[1, 3].imshow(res_ai[2], cmap='gray')
-    axes[1, 3].set_title("ИИ: LBP")
 
-    for ax in axes.flat:
-        ax.axis('off')
-    plt.tight_layout()
-    plt.show()
+def describe_image(image, result):
+    """Отдельная проверка применимости фотомодели к графике из писем."""
+    short, long = sorted(image.size)
+    colors = image.getcolors(256)
+    result["palette_size"] = len(colors) if colors else None
+    if long == 1:
+        return "Пиксель 1 × 1. Может использоваться для разметки или учёта открытий."
+    if short < 32:
+        return "Мелкая графика. Короткая сторона меньше 32 пикселей."
+    if colors and len(colors) <= 16:
+        return "QR-код на однотонном фоне." if result["qr"] else "Графика с ограниченной палитрой."
+    histogram = image.convert("L").histogram()
+    pixels = image.width * image.height
+    dark, light = sum(histogram[:16]), sum(histogram[240:])
+    if result["qr"] and (dark + light) / pixels > 0.9:
+        return "Контрастная графика с QR-кодом."
+
+    # These are review rules for email graphics, separate from the CIFAKE threshold.
+    if long >= 3 * short:
+        result["review"] = "Вытянутая форма, характерная для баннера."
+    elif colors:
+        result["review"] = "Ограниченная палитра, возможен логотип или значок."
+    elif long > 64 and max(dark, light) / pixels >= 0.25:
+        result["review"] = "После уменьшения картинки с большой светлой или тёмной областью оценка ненадёжна."
+    return None
+
+
+def analyze_image(payload: bytes, previews=None) -> dict:
+    with Image.open(io.BytesIO(payload), formats=("JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF")) as source:
+        if source.width * source.height > MAX_PIXELS:
+            raise ValueError("Слишком большое изображение")
+        image = ImageOps.exif_transpose(source)
+        if image.has_transparency_data:
+            rgba = image.convert("RGBA")
+            image = Image.new("RGB", rgba.size, "white")
+            image.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            image = image.convert("RGB")
+        result = {"format": source.format, "width": image.width, "height": image.height,
+                  "sha256": hashlib.sha256(payload).hexdigest(), "qr": decode_qr(image),
+                  "generator_markers": generator_markers(source)}
+    if previews is not None:
+        thumb = image.copy()
+        thumb.thumbnail((240, 160))
+        buffer = io.BytesIO()
+        thumb.save(buffer, format="PNG")
+        previews[result["sha256"]] = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    reason = describe_image(image, result)
+    if reason:
+        result.update(probability=None, explanation=reason + " Для такой графики оценка ненадёжна. "
+                      "Приложение не учитывает её в индексе письма.")
+    else:
+        result.update(predict(image))
+    if result["qr"]:
+        result["explanation"] += (" QR-код прочитан на этом компьютере. Приложение не открывает "
+                                  "ссылки и не проверяет безопасность сайта.")
+    result["included_in_index"] = result["probability"] is not None and "review" not in result
+    return result
+
+
+def analyze_images(images, previews=None) -> dict:
+    """Принимает последовательность DocumentImage из HTML-модуля."""
+    results = []
+    for index, source in enumerate(images[:MAX_IMAGES], 1):
+        item = {"filename": source.filename or f"image-{index}",
+                "source": source.disposition, "content_id": source.content_id}
+        try:
+            item.update(analyze_image(source.data, previews))
+        except (ValueError, OSError, SyntaxError, RuntimeError, Image.DecompressionBombError):
+            item.update(probability=None, qr=[], included_in_index=False,
+                        error="Файл повреждён, слишком велик или формат не поддерживается.")
+        results.append(item)
+    return {"images": results, "skipped_images": len(images) - len(results)}
